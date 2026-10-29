@@ -21,6 +21,8 @@ All overlays, Pine v6, mostly label-free (signals read from color / geometry).
 | `liquidity_sweep_volume.pine` | Sweeps quantified: excursion volume + delta from real futures | *new — not yet published* |
 | `dealer_gamma_exposure.pine` | Dealer GEX from a pasted option chain: one field, one market, flip / walls / expected move, built-in example | *new — not yet published* |
 | `gamma_exposure_profile.pine` | GEX profile from a manually pasted option chain (flip, walls) | *new — not yet published* |
+| `rsi2_dip_signals.pine` | Daily RSI(2) dip monitor on any timeframe up to 1D: RSI(2) pane, daily SMA200/SMA5 on the chart, result table of the full rule (SMA5 exit, 20-close limit, 3 x ATR10 stop, re-entry) with costs | *new — not yet published* |
+| `rsi2_dip_strategy.pine` | Strategy Tester twin of the RSI(2) dip signals: same rule core, fills at the close, cost-aware defaults | *new — not yet published* |
 
 ## Real futures volume on CFDs / cash indices
 
