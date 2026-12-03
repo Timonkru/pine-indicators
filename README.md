@@ -14,6 +14,9 @@ All overlays, Pine v6, mostly label-free (signals read from color / geometry).
 | `kasse_alerts_swing_v7.2.pine` | Weekly / multi-day swing levels | Weekly Swing Levels — Thu/Fri/Mon Hougaard COT |
 | `future_volume_profile.pine` | Futures volume profile on any chart (POC / VA / HVN-LVN) | *new — not yet published* |
 | `fixed_range_futures_volume_profile.pine` | Futures volume profile over a click-selected range, intrabar precision (POC / VA / HVN-LVN) | Fixed Range Futures Volume Profile — CFD Charts |
+| `futures_tpo_profile.pine` | TPO (market profile) per session, printed only where the future traded, next to the session's futures volume profile (TPO POC vs volume POC, IB, single prints) | *new — not yet published* |
+| `futures_volume_session_lines.pine` | Price as one line per session (Asia / Europe / US), drawn only where the future traded, shaded by time-of-day relative futures volume, optional volume filter | *new — not yet published* |
+| `futures_value_confluence.pine` | Static value (previous session's futures profile POC / VAH / VAL) vs dynamic value (session futures VWAP + bands): confluence zones, room to the next value reference, value migration | *new — not yet published* |
 | `vwap_stdev_futurevol.pine` | VWAP + StdDev bands, real futures volume | *new — not yet published* |
 | `twap_futurevol.pine` | TWAP + bands, futures-session gated, VWAP-spread readout | *new — not yet published* |
 | `futures_volume_delta.pine` | Futures volume pane + buy/sell delta + absorption flags | *new — not yet published* |
@@ -23,6 +26,8 @@ All overlays, Pine v6, mostly label-free (signals read from color / geometry).
 | `gamma_exposure_profile.pine` | GEX profile from a manually pasted option chain (flip, walls) | *new — not yet published* |
 | `rsi2_dip_signals.pine` | Daily RSI(2) dip monitor on any timeframe up to 1D: RSI(2) pane, daily SMA200/SMA5 on the chart, result table of the full rule (SMA5 exit, 20-close limit, 3 x ATR10 stop, re-entry) with costs | *new — not yet published* |
 | `rsi2_dip_strategy.pine` | Strategy Tester twin of the RSI(2) dip signals: same rule core, fills at the close, cost-aware defaults | *new — not yet published* |
+| `implied_daily_range.pine` | Implied daily range for the US cash session: previous close (or open) ± k × expected move from VIX1D / VIX9D / VIX / VXN / VXD (last close before the day, no repaint), plus a one-line text measurement on the chart history (close inside, session inside, actual vs expected move); works on cash indices and on US500 / US100 / US30 CFDs | *new — not yet published* |
+| `earnings_valuation_bands.pine` | Stock price against EPS (TTM) × P/E: five lines at the 10/25/50/75/90th percentile of the stock's own P/E history (past bars only) or at fixed multiples; EPS from the financial statements or from the last four earnings releases; one text line with current P/E, its percentile and the distance to the median line | *new — not yet published* |
 
 ## Real futures volume on CFDs / cash indices
 

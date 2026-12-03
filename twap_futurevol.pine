@@ -55,26 +55,59 @@ useFut = volMode == "Futures symbol"
 vol    = useFut ? futVol : volume
 
 // --- anchor reset (identical mechanic to the sibling VWAP tool) ---
-futDayAnk = input.bool(true, "Daily anchor = futures trading day", group = "TWAP",
-     tooltip = "Resets at the FUTURES day change instead of the chart symbol's midnight, so the TWAP is anchored identically on CFD and futures charts.")
+// 2026-08-20 REWRITE — same reason as in vwap_stdev_futurevol.pine: the observed
+// chart (average glued to the price, all bands collapsed onto one point) is only
+// reproducible when the accumulation holds ONE bar, i.e. the anchor fires on
+// nearly every bar. request.security(futSym, "D", time) is the wrong source for
+// that decision. Anchor now comes from the chart's own timestamp.
+// Measurement: KasseRL/vwap_pine_math_check.py
+ankMode = input.string("Time of day", "Daily anchor", group = "TWAP",
+     options = ["Time of day", "Chart period", "Futures day (legacy)"],
+     tooltip = "Time of day = deterministic reset at a fixed local time (default, recommended). Chart period = the chart symbol's own midnight. Futures day = the old request.security anchor, kept for comparison only.")
+ankHH = input.int(9, "…anchor hour",   minval = 0, maxval = 23, group = "TWAP")
+ankMM = input.int(0, "…anchor minute", minval = 0, maxval = 59, group = "TWAP")
+ankTz = input.string("Europe/Berlin", "…anchor timezone", group = "TWAP",
+     tooltip = "IANA name, e.g. Europe/Berlin, Europe/London, America/New_York.")
+showResets = input.bool(false, "Mark anchor resets", group = "TWAP",
+     tooltip = "Highlights every bar on which the accumulation restarts. Use it to check that the anchor fires once per period and not on every bar.")
 res  = anchorIn == "Week" ? "W" : anchorIn == "Month" ? "M" : "D"
 futDayT = request.security(futSym, "D", time, ignore_invalid_symbol = true)
 futDayChg = nz(ta.change(futDayT)) != 0
-newP = res == "D" and futDayAnk and useFut ? futDayChg : timeframe.change(res)
+futDayOK  = not na(futDayT)
+
+// Period id in the anchor timezone: a bar BEFORE the anchor time still belongs to
+// the previous period, so the id changes exactly once per period — also across
+// weekends and bar gaps, where a "did it cross the time" test would miss.
+tgt      = ankHH * 60 + ankMM
+tod      = hour(time, ankTz) * 60 + minute(time, ankTz)
+midnight = timestamp(ankTz, year(time, ankTz), month(time, ankTz), dayofmonth(time, ankTz), 0, 0)
+periodId = tod >= tgt ? midnight : midnight - 86400000
+todAnk   = ta.change(periodId) != 0
+
+useFutAnk = res == "D" and ankMode == "Futures day (legacy)" and useFut and futDayOK
+newP = res != "D"                 ? timeframe.change(res) :
+       ankMode == "Time of day"   ? todAnk :
+       useFutAnk                  ? futDayChg : timeframe.change(res)
 
 var float sumP   = 0.0   // TWAP: sum of prices (weight 1 per counted bar)
 var float sumN   = 0.0   // TWAP: counted bars
 var float sumP2  = 0.0   // TWAP: sum of squared prices (bands)
 var float sumPV  = 0.0   // VWAP compare: price x volume
 var float sumV   = 0.0   // VWAP compare: volume
+// Diagnostics: separates "anchor resets on every bar" (nBars stays 1) from
+// "the session gate skips everything" (sumN stays 0 -> twap is na and the line
+// only appears where futures data exists).
+var int   nBars = 0
 if newP or bar_index == 0
     sumP   := 0.0
     sumN   := 0.0
     sumP2  := 0.0
     sumPV  := 0.0
     sumV   := 0.0
+    nBars  := 0
 
 v = nz(vol)
+nBars += 1
 counted = not gateIn or not useFut or v > 0
 if counted
     sumP  += srcIn
@@ -111,13 +144,28 @@ fill(pu1, pl1, color = color.new(color.teal, 92))
 fill(pu2, pu1, color = color.new(color.blue, 94))
 fill(pl1, pl2, color = color.new(color.blue, 94))
 
+bgcolor(showResets and newP ? color.new(color.yellow, 75) : na, title = "Anchor reset")
+
 // --- status label: source, gate state, TWAP-vs-VWAP spread ---
+// One label, reused. label.new() inside barstate.islast without deleting the
+// previous one leaves a copy behind on every closed bar, so the labels pile up
+// along the chart instead of staying a single readout at the last bar.
+var label statusLbl = na
 if barstate.islast
     sprd = not na(vwapC) and not na(twap) ? vwapC - twap : na
     txt = (useFut ? "Futures: " + futSym + (na(futVol) ? " (NO DATA - gate inactive on such bars)" : " ✓")
                   : "Chart volume (CFD)")
          + (gateIn and useFut ? "\nGate: only bars with futures trading" : "\nGate: off (all bars count)")
+         + "\nAnchor: " + (res != "D" ? "chart " + res
+              : ankMode == "Time of day" ? str.format("{0,number,00}:{1,number,00} {2}", ankHH, ankMM, ankTz)
+              : useFutAnk ? "futures trading day" : "chart D")
+         + (ankMode == "Futures day (legacy)" and useFut and not futDayOK ? " (futures day unavailable - fell back)" : "")
+         + "\nBars since reset: " + str.tostring(nBars)
+         + " | counted: " + str.tostring(int(sumN))
+         + (nBars <= 2 ? "   <-- anchor resets almost every bar" :
+            sumN == 0 ? "   <-- gate skipped everything, TWAP is na" : "")
          + (not na(sprd) ? "\nVWAP-TWAP spread: " + str.tostring(sprd, format.mintick)
               + (sprd > 0 ? "  (volume above time avg)" : sprd < 0 ? "  (volume below time avg)" : "") : "")
-    label.new(bar_index, twap, txt, style = label.style_label_left,
+    label.delete(statusLbl)
+    statusLbl := label.new(bar_index, twap, txt, style = label.style_label_left,
          color = color.new(color.black, 20), textcolor = color.white, size = size.small)

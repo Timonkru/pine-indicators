@@ -7,8 +7,22 @@ manualEUDST = input.bool(true, 'EU summer time (CET→CEST)', group='Timezone & 
 manualUSDST = input.bool(true, 'US summer time (EST→EDT)', group='Timezone & DST', tooltip='Manual mode only: is the US currently on summer time?')
 // === INPUTS ===
 manualOverride = input.bool(false, "Manual index selection", group="Index selection")
-manualPreset = input.string("DAX", "Manual index", options=["DAX","FTSE","US","Russell","Gold","Silver","Copper","Oil","Nikkei","HK","Forex","Custom"], group="Index selection")
+manualPreset = input.string("DAX", "Manual index", options=["DAX","FTSE","US","Russell","Gold","Silver","Copper","Oil","AUS","Nikkei","HK","Forex","Custom"], group="Index selection")
 customSession = input.session("1730-0859", "Custom overnight", group="Index selection")
+
+// === ASIA CASH SESSIONS (EXCHANGE LOCAL TIME) ===
+// The Asian indices each get their OWN overnight range, derived from their own
+// cash session and evaluated in the EXCHANGE's timezone — not on the Berlin
+// clock. Reason: Tokyo and Hong Kong have no DST at all, and Australia's DST
+// runs counter to Europe's, so a Berlin-fixed session string drifts by one hour
+// (JPN/HK) or up to two hours (AUS200) over the year.
+// Defaults = the cash sessions of the respective exchange:
+//   ASX 200   10:00-16:00 Sydney
+//   Nikkei    09:00-15:30 Tokyo  (lunch break ignored, ONR = outside cash)
+//   Hang Seng 09:30-16:00 Hong Kong
+ausCashSession = input.session("1000-1600", "AUS200 cash (Sydney time)",    group="Asia cash sessions")
+jpnCashSession = input.session("0900-1530", "Nikkei cash (Tokyo time)",     group="Asia cash sessions")
+hkCashSession  = input.session("0930-1600", "Hang Seng cash (HK time)",     group="Asia cash sessions")
 // === FRAGMENTIERTE SESSIONS ===
 useFragmented = input.bool(true, "Fragmented sessions (forex/commodities)", group="Session mode", tooltip="Several small boxes for quiet phases instead of one large overnight range")
 // === SESSION BOXEN ===
@@ -67,6 +81,7 @@ detectIndex() =>
     isSilver = str.contains(symL, "xagusd") or str.contains(symL, "xag") or str.contains(symL, "silver")
     isCopper = str.contains(symL, "copper") or str.contains(symL, "xcuusd") or str.contains(symL, "hg1")
     isOil = str.contains(symL, "wti") or str.contains(symL, "crude") or str.contains(symL, "brent") or str.contains(symL, "ukoil") or str.contains(symL, "usoil") or str.contains(symL, "oil") or str.contains(symL, "natgas") or str.contains(symL, "ngas") or str.contains(symL, "naturalgas") or str.contains(symL, "xng") or str.contains(symL, "gas")
+    isAUS = str.contains(symL, "aus200") or str.contains(symL, "au200") or str.contains(symL, "asx") or str.contains(symL, "spi200") or str.contains(symL, "xjo")
     isNikkei = str.contains(symL, "nikkei") or str.contains(symL, "ni225") or str.contains(symL, "jpn225") or str.contains(symL, "japan225") or str.contains(symL, "jp225") or str.contains(symL, "nk225")
     isHK = str.contains(symL, "hsi") or str.contains(symL, "hangseng") or str.contains(symL, "hk50") or str.contains(symL, "hkg33") or str.contains(symL, "hongkong")
     isRUT = str.contains(symL, "rut") or str.contains(symL, "rty") or str.contains(symL, "us2000") or str.contains(symL, "iwm") or str.contains(symL, "russell")
@@ -74,7 +89,9 @@ detectIndex() =>
     isDAX = str.contains(symL, "dax") or str.contains(symL, "de40") or str.contains(symL, "ger40") or str.contains(symL, "fdax")
     isFTSE = str.contains(symL, "ftse") or str.contains(symL, "uk100") or str.contains(symL, "ukx")
     isForex = (str.contains(symL, "eur") or str.contains(symL, "gbp") or str.contains(symL, "jpy") or str.contains(symL, "aud") or str.contains(symL, "nzd") or str.contains(symL, "cad") or str.contains(symL, "chf") or str.contains(symL, "usd")) and not isGold and not isSilver and not isCopper and not isOil
-    if isNikkei
+    if isAUS
+        "AUS"
+    else if isNikkei
         "Nikkei"
     else if isHK
         "HK"
@@ -106,11 +123,40 @@ useFragmentedSessions = useFragmented and isFragmentedType
 usOvernightStart = f_pad2(f_usHour(22)) + "00"
 usOvernightEnd   = f_pad2(f_usHour(15)) + "29"
 usSession = usOvernightStart + "-" + usOvernightEnd
+// --- ASIA: one own ONR per market, in the exchange's own timezone -----------
+// The overnight range is the inverse of the cash session: from the cash close
+// through to one minute before the next cash open.
+f_invertSession(s) =>
+    closeStr = str.substring(s, 5, 9)
+    oh = int(str.tonumber(str.substring(s, 0, 2)))
+    om = int(str.tonumber(str.substring(s, 2, 4)))
+    beforeOpen = (oh * 60 + om - 1 + 1440) % 1440
+    closeStr + "-" + f_pad2(int(math.floor(beforeOpen / 60))) + f_pad2(beforeOpen % 60)
+
+ausOnrSession = f_invertSession(ausCashSession)   // 1600-0959 Sydney
+jpnOnrSession = f_invertSession(jpnCashSession)   // 1530-0859 Tokyo
+hkOnrSession  = f_invertSession(hkCashSession)    // 1600-0929 Hong Kong
+
+// The timezone the ONR/session strings of THIS index are evaluated in.
+// Asian markets: their own exchange timezone. Everything else: the user tz.
+// ANCHOR CHECK 2026-08-12: Nikkei 1530-0859 Tokyo = 0730-0059 Berlin in CET —
+// exactly the value that was hardcoded here before, so the rewrite reproduces
+// the old winter behaviour and only fixes the summer drift.
+// CHANGED for HK: the old hardcoded "0800-0129" Berlin implied a 08:30-15:00
+// HKT cash session. The Hang Seng cash session is 09:30-16:00 HKT (same open
+// that kasse_alerts.pine already marks). Adjust hkCashSession if you meant the
+// futures session instead.
+onrTz = selectedIndex == "AUS"    ? "Australia/Sydney" :
+     selectedIndex == "Nikkei" ? "Asia/Tokyo" :
+     selectedIndex == "HK"     ? "Asia/Hong_Kong" :
+     tz
+
 standardSession = selectedIndex == "FTSE" ? "1830-0900" :
      selectedIndex == "US" or selectedIndex == "Russell" ? usSession :
      selectedIndex == "Oil" ? usSession :
-     selectedIndex == "Nikkei" ? "0730-0059" :
-     selectedIndex == "HK" ? "0800-0129" :
+     selectedIndex == "AUS" ? ausOnrSession :
+     selectedIndex == "Nikkei" ? jpnOnrSession :
+     selectedIndex == "HK" ? hkOnrSession :
      selectedIndex == "Custom" ? customSession :
      selectedIndex == "Gold" and not useFragmentedSessions ? usSession :
      selectedIndex == "Silver" and not useFragmentedSessions ? usSession :
@@ -127,7 +173,7 @@ silver_session2 = "1030-1359"
 copper_session1 = f_pad2(f_usHour(22)) + "00-0059"
 copper_session2 = "1000-1359"
 // === SESSION FLAGS - STANDARD ===
-inStandardONR = not useFragmentedSessions and not na(time(timeframe.period, standardSession, tz))
+inStandardONR = not useFragmentedSessions and not na(time(timeframe.period, standardSession, onrTz))
 startStandardONR = inStandardONR and not inStandardONR[1]
 endStandardONR = not inStandardONR and inStandardONR[1]
 // === SESSION FLAGS - FRAGMENTIERT ===
@@ -216,10 +262,11 @@ getSessionColor(sess) =>
         color.rgb(50, 50, 50)
     else if str.contains(sess, "DAX") or str.contains(sess, "FTSE")
         color.aqua
+    // AUS must be tested BEFORE US — "AUS ONR" contains the substring "US"
+    else if str.contains(sess, "AUS") or str.contains(sess, "Nikkei") or str.contains(sess, "HK")
+        color.rgb(255, 200, 100)
     else if str.contains(sess, "US") or str.contains(sess, "Russell")
         color.rgb(255, 100, 100)
-    else if str.contains(sess, "Nikkei") or str.contains(sess, "HK")
-        color.rgb(255, 200, 100)
     else
         borderCol
 // === ONR BOX ERSTELLEN ===
@@ -295,7 +342,19 @@ if endUS and not na(usLeft) and not na(usH) and not na(usL)
         label.delete(array.shift(usLabels))
     usH := na, usL := na, usLeft := na
 // Asia Session
-inAsia = showSessionBoxes and showAsiaSession and not na(time(timeframe.period, asiaSessionTime, tz))
+// On an Asian index the box shows THAT market's cash session in its own
+// timezone (AUS200 / Nikkei / Hang Seng). On any other chart it falls back to
+// the generic "Asia session time" input on the user's clock.
+isAsiaIndex   = selectedIndex == "AUS" or selectedIndex == "Nikkei" or selectedIndex == "HK"
+asiaBoxSess   = selectedIndex == "AUS" ? ausCashSession :
+     selectedIndex == "Nikkei" ? jpnCashSession :
+     selectedIndex == "HK" ? hkCashSession :
+     asiaSessionTime
+asiaBoxLabel  = selectedIndex == "AUS" ? "AUS200 Cash" :
+     selectedIndex == "Nikkei" ? "Nikkei Cash" :
+     selectedIndex == "HK" ? "Hang Seng Cash" :
+     "Asia Session"
+inAsia = showSessionBoxes and showAsiaSession and not na(time(timeframe.period, asiaBoxSess, onrTz))
 startAsia = inAsia and not inAsia[1]
 endAsia = not inAsia and inAsia[1]
 var float asH = na, var float asL = na
@@ -312,7 +371,7 @@ if endAsia and not na(asLeft) and not na(asH) and not na(asL)
     b = box.new(asLeft, asH, asRight, asL, xloc=xloc.bar_time, border_color=asiaBorderCol, bgcolor=sessFrameOnly ? color.new(color.white, 100) : asiaSessColor, border_width=sessBorderWidth)
     array.push(asBoxes, b)
     if showSessLabels
-        lbl = label.new(asRight, asH, "Asia Session\nH: " + str.tostring(asH, format.mintick) + "\nL: " + str.tostring(asL, format.mintick), xloc=xloc.bar_time, style=label.style_label_down, color=asiaBorderCol, textcolor=color.white, size=size.tiny)
+        lbl = label.new(asRight, asH, asiaBoxLabel + "\nH: " + str.tostring(asH, format.mintick) + "\nL: " + str.tostring(asL, format.mintick), xloc=xloc.bar_time, style=label.style_label_down, color=asiaBorderCol, textcolor=color.white, size=size.tiny)
         array.push(asLabels, lbl)
     while array.size(asBoxes) > keepN
         box.delete(array.shift(asBoxes))
@@ -330,15 +389,17 @@ pdcWidth      = input.int(1, "PDC line width", 1, 3, group="Gap reference")
 showPdcLabel  = input.bool(true, "PDC label", group="Gap reference")
 
 // cash session per index type (independent of the session-box toggles):
-// US types -> US cash end, otherwise EU cash end (DAX/FTSE standard)
+// US types -> US cash end, Asian indices -> their own cash close in their own
+// timezone, otherwise EU cash end (DAX/FTSE standard).
 pdcUseUS   = selectedIndex == "US" or selectedIndex == "Russell" or selectedIndex == "Oil"
-pdcSession = pdcUseUS ? usSessionTime : euSessionTime
+pdcSession = isAsiaIndex ? asiaBoxSess : (pdcUseUS ? usSessionTime : euSessionTime)
+pdcTz      = isAsiaIndex ? onrTz : tz
 
 // capture TIMEFRAME-INDEPENDENTLY on a fixed 15m resolution via security —
 // on the chart TF the session detection fails on H1+ (candles do not end at
 // the cash close) and breaks completely on H4/daily.
 f_pdcCapture() =>
-    inS  = not na(time(timeframe.period, pdcSession, tz))
+    inS  = not na(time(timeframe.period, pdcSession, pdcTz))
     endS = not inS and inS[1]
     var float pdcV = na
     var int   pdcT = na
@@ -375,8 +436,10 @@ if barstate.islast
     table.cell(t, 0, 2, "Mode:", text_color=color.white, bgcolor=color.new(color.blue, 80))
     table.cell(t, 1, 2, useFragmentedSessions ? "Fragmented" : "Standard", text_color=useFragmentedSessions ? color.lime : color.yellow, bgcolor=color.new(color.blue, 80))
     displaySession = useFragmentedSessions ? (selectedIndex == "Forex" ? forex_session1 + " + " + forex_session2 : selectedIndex == "Gold" ? gold_session1 + " + " + gold_session2 : selectedIndex == "Silver" ? silver_session1 + " + " + silver_session2 : selectedIndex == "Copper" ? copper_session1 + " + " + copper_session2 : standardSession) : standardSession
+    // Timezone shown alongside: Asian ONRs are read on the exchange clock, so
+    // the numbers in this row are NOT Berlin times for AUS/Nikkei/HK.
     table.cell(t, 0, 3, "Session:", text_color=color.white, bgcolor=color.new(color.blue, 80))
-    table.cell(t, 1, 3, displaySession, text_color=color.yellow, bgcolor=color.new(color.blue, 80))
+    table.cell(t, 1, 3, displaySession + (isAsiaIndex ? "  (" + onrTz + ")" : ""), text_color=color.yellow, bgcolor=color.new(color.blue, 80))
     table.cell(t, 0, 4, "Boxes:", text_color=color.white, bgcolor=color.new(color.blue, 80))
     table.cell(t, 1, 4, str.tostring(array.size(boxes)), text_color=color.lime, bgcolor=color.new(color.blue, 80))
     table.cell(t, 0, 5, "In ONR:", text_color=color.white, bgcolor=color.new(color.blue, 80))

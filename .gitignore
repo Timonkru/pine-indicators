@@ -12,10 +12,17 @@ desktop.ini
 # ---------------------------------------------------------------------------
 kasse_signal_engine*.pine
 *signal_engine*.pine
+kasse_strategy*.pine
+*_strategy_v*.pine
 
 # Interne Arbeitsdokumente — nie ins oeffentliche Repo (Timon, 2026-07-20)
 PUBLISHING_RULES.md
 TV_DESCRIPTIONS.md
+ROADMAP_VOLUME_SERIES.md
 
 # interne Testskripte
 _*.pine
+
+# internal research notes and backups
+FTSE_GAMMA_DATA.md
+*.bak*

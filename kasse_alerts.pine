@@ -1,57 +1,113 @@
 //@version=6
-indicator('Session Candle Levels & Alerts — Intraday', shorttitle = 'Session Levels ID', overlay = true, max_lines_count = 30, max_boxes_count = 15, max_labels_count = 60)
+indicator('Session Candle Levels & Alerts — Intraday', shorttitle = 'SessLevels', overlay = true, max_lines_count = 60, max_boxes_count = 26, max_labels_count = 60)
 
 // ============================================================
 //  🎛️ DISPLAY MASTER
 // ============================================================
 showLabels    = input.bool(true,  'Show all labels (master)', group = 'Display', tooltip = 'Global switch: disables all label annotations on the chart (volume %, retests, outlier warnings, event signals etc.). Lines/boxes/alerts stay active.')
+// TIMEFRAME-BINDUNG (Timon 17.08.2026): jedes Setup wird nur noch auf dem
+// Chart-Timeframe gezeichnet, auf dem seine Referenzkerze definiert ist --
+// 15-min-Setups auf M15, 10-min auf M10, 5-min auf M5, pre-market 30 auf M30.
+// Vorher lagen alle Familien gleichzeitig auf jedem Chart uebereinander.
+// OFF = altes Verhalten (alles ueberall).
+// AUSNAHME (Timon 17.08.2026): die 10-min Open Range und das 30-min Pre-Low
+// (Low-Fade) bleiben IMMER sichtbar -- das sind Tages-Orientierungslinien,
+// keine timeframe-gebundenen Setups.
+tfLock = input.bool(true, 'Setups only on their own timeframe', group = 'Display', tooltip = 'ON = a setup is drawn only on its own reference timeframe: 15-min setups on M15, Brunch/Lunch and pre-market-10 on M10, 5-min setups on M5, and 5-min setups on M5. The 10-min open range and the 30-min pre-open low (low fade) always stay visible on every timeframe. OFF = draw every family on every chart (old behaviour).')
+
+// ===== Market filter — clears the chart of levels from the other session =====
+// Applies to EVERY level group at once: 15-min (2nd/7th), 5-min (1st/4th),
+// 8 Ball / Teenager, pre-market and midday. Turn one off and all lines, boxes
+// and labels of that session disappear from the chart.
+showEUonForeign = input.bool(true, 'Show EU levels on non-EU charts', group = 'Market filter (chart cleanup)', tooltip = 'OFF = EU levels (2nd/7th, 5-min, 8 Ball, Teenager, pre-market, midday) are drawn ONLY on EU index symbols: DAX, GER40, FTSE, UK100, STOXX, CAC, IBEX, SMI, AEX, MIB. Use this to clean up a US chart.')
+showUSonForeign = input.bool(true, 'Show US levels on non-US charts', group = 'Market filter (chart cleanup)', tooltip = 'OFF = US levels (2nd/7th, 5-min, 8 Ball, Teenager, pre-market, midday) are drawn ONLY on US index symbols: US30, DJ30, NAS100, NDX, US100, SPX, US500, Russell. Use this to clean up an EU chart.')
 
 // helper: labels are only created when the master switch is on
 lbl(x, y, txt, color, textcolor, style, size) =>
     showLabels ? label.new(x = x, y = y, text = txt, color = color, textcolor = textcolor, style = style, size = size) : na
 
 // === EINSTELLUNGEN 15-MIN ===
-showEU       = input.bool(true,  'EU markets active',           group = '15-min candles (EU/US)')
-showUS       = input.bool(true,  'US markets & gold active',    group = '15-min candles (EU/US)')
-showEU_2nd15 = input.bool(true,  'EU 2nd candle (15m)',        group = '15-min candles (EU/US)')
-showEU_7th15 = input.bool(true,  'EU 7th candle (15m)',        group = '15-min candles (EU/US)')
-showUS_2nd15 = input.bool(true,  'US 2nd candle (15m)',        group = '15-min candles (EU/US)')
-showUS_7th15 = input.bool(true,  'US 7th candle (15m)',        group = '15-min candles (EU/US)')
+showEU_in    = input.bool(true,  'EU markets active',           group = '15-min candles (EU/US)')
+showUS_in    = input.bool(true,  'US markets & gold active',    group = '15-min candles (EU/US)')
+showEU_2nd15_in = input.bool(true,  'EU 2nd candle (15m)',        group = '15-min candles (EU/US)')
+showEU_7th15_in = input.bool(true,  'EU 7th candle (15m)',        group = '15-min candles (EU/US)')
+showUS_2nd15_in = input.bool(true,  'US 2nd candle (15m)',        group = '15-min candles (EU/US)')
+showUS_7th15_in = input.bool(true,  'US 7th candle (15m)',        group = '15-min candles (EU/US)')
 euColor      = input.color(color.blue,   'EU color',          group = '15-min candles (EU/US)')
 usColor      = input.color(color.orange, 'US/gold color',     group = '15-min candles (EU/US)')
 lineWidth    = input.int(2, 'Line width', minval = 1, maxval = 5, group = '15-min candles (EU/US)')
 
+// --- Midday candle: the lunch lull of each session (Berlin clock) ---
+//   EU indices -> 12:15 Berlin (= 06:15 New York, London lunch before US ramp)
+//   US indices -> 18:45 Berlin + DST shift (= 12:45 New York, US lunch)
+// Both sit in the quietest phase of their session and are therefore naturally
+// compressed - a breakout from them is a compression breakout.
+// Times chosen by a full-day sweep (56 windows x 5 markets, out-of-sample
+// 2022-2026): 12:15 beats 12:45 in every market and both periods; 18:45 beats
+// 18:15 on the US indices.
+showMidday_in    = input.bool(true,  'Midday candle active',        group = 'Midday candle (lunch lull)')
+showEU_Midday = input.bool(true,  'EU midday 12:15 Berlin',        group = 'Midday candle (lunch lull)', tooltip = '12:15 Berlin = 06:15 New York: London lunch lull before the US ramp.')
+showUS_Midday = input.bool(true,  'US midday 18:45 Berlin (12:45 NY)', group = 'Midday candle (lunch lull)', tooltip = '12:45 New York, drawn on the Berlin clock with US DST shift: the US lunch lull.')
+middayColor   = input.color(color.new(color.aqua, 0), 'Midday color', group = 'Midday candle (lunch lull)')
+
+// --- Brunch / Lunch: the two 10-min windows before the midday lull ---
+//   Brunch  EU 11:10 Berlin | US 18:10 Berlin + DST shift (= 12:10 New York)
+//   Lunch   EU 11:30 Berlin | US 18:30 Berlin + DST shift (= 12:30 New York)
+// Found by a continuous 10-min sweep (2026-08-17, canonical chain, anchors
+// reproduced bit-exact). In the EU indices avgR climbs from +0.02 at 09:30 to
+// a plateau of +0.80..+0.93 between 11:00 and 11:50, then falls back to +0.49
+// by 13:00; in-sample and out-of-sample are near identical (slot rank
+// correlation +0.95 DAX / +0.98 FTSE). On the US indices the 18:00-18:30
+// window beats the rest of the session (NQ +0.33, DOW +0.27, SPX +0.23).
+// NOTE: these use a 10-MIN reference candle, unlike the 15-min midday above.
+showBrunchLunch_in = input.bool(true, 'Brunch / Lunch candles active', group = 'Brunch + Lunch (10-min, pre-midday)')
+showEU_BruLun   = input.bool(true, 'EU 11:10 / 11:30 Berlin',       group = 'Brunch + Lunch (10-min, pre-midday)', tooltip = 'Two 10-min reference candles before the EU lunch lull.')
+showUS_BruLun   = input.bool(true, 'US 18:10 / 18:30 Berlin',       group = 'Brunch + Lunch (10-min, pre-midday)', tooltip = '12:10 and 12:30 New York, drawn on the Berlin clock with US DST shift.')
+brunchColor     = input.color(color.new(color.orange, 0), 'Brunch color', group = 'Brunch + Lunch (10-min, pre-midday)')
+lunchColor      = input.color(color.new(color.lime, 0), 'Lunch color',  group = 'Brunch + Lunch (10-min, pre-midday)')
+
+// === AUS200 (ASX 200) ===
+// Second 15-min candle after the ASX cash open: open 10:00 Sydney, 1st candle
+// 10:00-10:15, 2nd candle 10:15-10:30 = the reference used by KasseNightSession.
+// Detected on the SYDNEY clock, not the Berlin clock: Australian DST runs
+// counter to Europe's, so a fixed Berlin hour would be wrong half the year
+// (02:15 Berlin in Northern summer, 00:15 in Northern winter, 01:15 in the
+// October/April transition weeks).
+showAUS      = input.bool(true,  'AUS200 active',                group = 'AUS200 special')
+showAUS_1015_in = input.bool(true,  'AUS200 2nd candle 10:15 Sydney (15m)', group = 'AUS200 special', tooltip = 'Second 15-min candle after the ASX cash open. Berlin time shifts between 00:15 / 01:15 / 02:15 over the year - the marker follows the Sydney clock.')
+ausColor     = input.color(color.new(color.lime, 0), 'AUS200 color', group = 'AUS200 special')
+
 // === EINSTELLUNGEN HK50 ===
 showHK50     = input.bool(true,  'HK50 active',                group = 'HK50 special')
-showHK_230   = input.bool(true,  'HK50 02:30 Candle (15m)',   group = 'HK50 special')
+showHK_230_in   = input.bool(true,  'HK50 02:30 Candle (15m)',   group = 'HK50 special')
 hkColor      = input.color(color.purple, 'HK50 color',        group = 'HK50 special')
 
 // === EINSTELLUNGEN JPN225 ===
 showJPN      = input.bool(true,  'JPN225 active',              group = 'JPN225 special')
-showJPN_050  = input.bool(true,  'JPN225 00:50 Candle (10m)', group = 'JPN225 special')
+showJPN_050_in  = input.bool(true,  'JPN225 00:50 Candle (10m)', group = 'JPN225 special')
 jpnColor     = input.color(color.teal,   'JPN225 color',      group = 'JPN225 special')
 
 // === EINSTELLUNGEN GOLD SESSION CANDLES ===
 showGoldSession = input.bool(true, 'Gold session candles active', group = 'Gold/commodities sessions')
-showGold_0145   = input.bool(true, 'Gold 01:45 (after NY-Asia)', group = 'Gold/commodities sessions', tooltip = 'Quiet phase after NY-Asia handover, Shanghai wakes up')
-showGold_1415   = input.bool(true, 'Gold 14:15 (after EU lunch)', group = 'Gold/commodities sessions', tooltip = 'After the EU lunch lull, before the US open')
+showGold_0145_in   = input.bool(true, 'Gold 01:45 (after NY-Asia)', group = 'Gold/commodities sessions', tooltip = 'Quiet phase after NY-Asia handover, Shanghai wakes up')
+showGold_1415_in   = input.bool(true, 'Gold 14:15 (after EU lunch)', group = 'Gold/commodities sessions', tooltip = 'After the EU lunch lull, before the US open')
 goldSessionColor = input.color(color.orange, 'Gold session color', group = 'Gold/commodities sessions')
 
 // === EINSTELLUNGEN FOREX SESSION CANDLES ===
 showForexSession = input.bool(true, 'Forex session candles active', group = 'Forex sessions')
-showFX_0815      = input.bool(true, 'FX 08:15 (after pre-London)', group = 'Forex sessions', tooltip = 'Quiet phase after Asia/pre-London, London interbank session starts')
+showFX_0815_in      = input.bool(true, 'FX 08:15 (after pre-London)', group = 'Forex sessions', tooltip = 'Quiet phase after Asia/pre-London, London interbank session starts')
 forexSessionColor = input.color(color.purple, 'Forex session color', group = 'Forex sessions')
 
 // === EINSTELLUNGEN 5-MIN ===
-show5MinEU   = input.bool(true,  'EU 5-Min Levels',           group = '5-min candles (1st & 4th)')
-show5MinUS   = input.bool(true,  'US 5-Min Levels',           group = '5-min candles (1st & 4th)')
+show5MinEU_in   = input.bool(true,  'EU 5-Min Levels',           group = '5-min candles (1st & 4th)')
+show5MinUS_in   = input.bool(true,  'US 5-Min Levels',           group = '5-min candles (1st & 4th)')
 showEU1stLow = input.bool(true,  'Show EU 1st candle low',    group = '5-min candles (1st & 4th)')
 showUS1stLow = input.bool(true,  'Show US 1st candle low',    group = '5-min candles (1st & 4th)')
 eu5MinColor  = input.color(color.green, 'EU 5-min color',     group = '5-min candles (1st & 4th)')
 us5MinColor  = input.color(color.red,   'US 5-min color',     group = '5-min candles (1st & 4th)')
 
 // === 8 BALL & TEENAGER (Tom Hougaard) ===
-show8Ball    = input.bool(true,  '8 Ball & Teenager active (Tom Hougaard)',  group = '8 Ball & Teenager (Hougaard)', tooltip = 'Marks the 8th (8 Ball) and 13th (Teenager) 5-min candle after the open. Original strategy: FTSE/indices.')
+show8Ball_in    = input.bool(true,  '8 Ball & Teenager active (Tom Hougaard)',  group = '8 Ball & Teenager (Hougaard)', tooltip = 'Marks the 8th (8 Ball) and 13th (Teenager) 5-min candle after the open. Original strategy: FTSE/indices.')
 show8BallEU  = input.bool(true,  'EU 8 Ball  (5-Min Bar 8 → 09:35-09:40)', group = '8 Ball & Teenager (Hougaard)')
 showTeenEU   = input.bool(true,  'EU Teenager (5-Min Bar 13 → 10:00-10:05)', group = '8 Ball & Teenager (Hougaard)')
 show8BallUS  = input.bool(true,  'US 8 Ball  (5-Min Bar 8 → 16:05-16:10)', group = '8 Ball & Teenager (Hougaard)')
@@ -61,8 +117,8 @@ ballColor    = input.color(color.fuchsia, '8 Ball color',  group = '8 Ball & Tee
 teenColor    = input.color(color.aqua,    'Teenager color', group = '8 Ball & Teenager (Hougaard)')
 
 // === NEU: PRE-MARKET LEVELS ===
-showPreMarket30 = input.bool(true, 'Show 30-min low before cash open', group = 'Pre-market levels')
-showPreMarket10 = input.bool(true, 'Show 10-min high/low before cash open', group = 'Pre-market levels')
+showPreMarket30_in = input.bool(true, 'Show 30-min low before cash open', group = 'Pre-market levels')
+showPreMarket10_in = input.bool(true, 'Show 10-min high/low before cash open', group = 'Pre-market levels')
 showPreMarketLabels = input.bool(true, 'Show pre-market labels', group = 'Pre-market levels', tooltip = 'Text labels only (lines/alerts stay active)')
 preMarket30Color = input.color(color.purple, '30-min level color', group = 'Pre-market levels')
 preMarket10Color = input.color(color.yellow, '10-min level color', group = 'Pre-market levels')
@@ -71,8 +127,8 @@ preMarket10Color = input.color(color.yellow, '10-min level color', group = 'Pre-
 enableSpecialEvent = input.bool(false, 'Event mode active', group = 'FOMC/NFP events')
 eventHour = input.int(20, 'News release hour (CET)', minval = 0, maxval = 23, group = 'FOMC/NFP events', tooltip = 'FOMC: 20:00 CET (14:00 Eastern)')
 eventMinute = input.int(0, 'News Release Minute', minval = 0, maxval = 59, group = 'FOMC/NFP events', tooltip = 'Usually :00 (full hour)')
-showRuleOf4 = input.bool(true, 'Rule of 4 Bar (10-Min)', group = 'FOMC/NFP events', tooltip = 'The 4th 10-min candle after the news release (30 min later)')
-showPressConf5Min = input.bool(true, 'Press Conference Bar (5-Min)', group = 'FOMC/NFP events', tooltip = 'The 5-min candle 30 min after the news release')
+showRuleOf4_in = input.bool(true, 'Rule of 4 Bar (10-Min)', group = 'FOMC/NFP events', tooltip = 'The 4th 10-min candle after the news release (30 min later)')
+showPressConf5Min_in = input.bool(true, 'Press Conference Bar (5-Min)', group = 'FOMC/NFP events', tooltip = 'The 5-min candle 30 min after the news release')
 eventColor = input.color(color.fuchsia, 'Event level color', group = 'FOMC/NFP events')
 ruleOf4Color = input.color(color.yellow, 'Rule of 4 color', group = 'FOMC/NFP events')
 eventColorLong = input.color(color.green, 'Long signal color', group = 'FOMC/NFP events')
@@ -133,6 +189,7 @@ euDSTShift = (hour(time, "Europe/Berlin") - hour(time, "UTC") + 24) % 24 == 2 ? 
 getAsianHour(h) => (h + euDSTShift + 24) % 24
 
 // symbol detection
+isAUS200Symbol = str.contains(syminfo.ticker, "AUS200") or str.contains(syminfo.ticker, "AU200") or str.contains(syminfo.ticker, "ASX") or str.contains(syminfo.ticker, "SPI200") or str.contains(syminfo.ticker, "XJO")
 isHK50Symbol = str.contains(syminfo.ticker, "HK") or str.contains(syminfo.ticker, "HSI") or str.contains(syminfo.ticker, "HK50")
 isJPN225Symbol = str.contains(syminfo.ticker, "JPN") or str.contains(syminfo.ticker, "JP225") or str.contains(syminfo.ticker, "NKY") or str.contains(syminfo.ticker, "NIK")
 tickerLower = str.lower(syminfo.ticker)
@@ -140,6 +197,37 @@ isGoldSymbol = str.contains(tickerLower, "xau") or str.contains(tickerLower, "go
 isSilverSymbol = str.contains(tickerLower, "xag") or str.contains(tickerLower, "silver")
 isCopperSymbol = str.contains(tickerLower, "copper") or str.contains(tickerLower, "hg") or str.contains(tickerLower, "xcu")
 isCommoditySymbol = isGoldSymbol or isSilverSymbol or isCopperSymbol
+isEUIdxSymbol = str.contains(tickerLower, "dax") or str.contains(tickerLower, "ger") or str.contains(tickerLower, "de40") or str.contains(tickerLower, "de30") or str.contains(tickerLower, "ftse") or str.contains(tickerLower, "uk100") or str.contains(tickerLower, "ukx") or str.contains(tickerLower, "stoxx") or str.contains(tickerLower, "cac") or str.contains(tickerLower, "ibex") or str.contains(tickerLower, "smi") or str.contains(tickerLower, "aex") or str.contains(tickerLower, "mib")
+isUSIdxSymbol = str.contains(tickerLower, "us30") or str.contains(tickerLower, "dj30") or str.contains(tickerLower, "dow") or str.contains(tickerLower, "nas") or str.contains(tickerLower, "ndx") or str.contains(tickerLower, "ustec") or str.contains(tickerLower, "us100") or str.contains(tickerLower, "spx") or str.contains(tickerLower, "us500") or str.contains(tickerLower, "sp500") or str.contains(tickerLower, "russell") or str.contains(tickerLower, "rut")
+// Gates: master switch AND (symbol matches OR user allows it on foreign charts).
+// Everything downstream keeps using showEU / showUS unchanged.
+showEU = showEU_in and (isEUIdxSymbol or showEUonForeign)
+showUS = showUS_in and (isUSIdxSymbol or showUSonForeign)
+
+// --- Timeframe-Gates: siehe tfLock oben ---
+tfNow  = timeframe.period
+gate5  = not tfLock or tfNow == '5'
+gate10 = not tfLock or tfNow == '10'
+gate15 = not tfLock or tfNow == '15'
+showEU_2nd15 = showEU_2nd15_in and gate15
+showEU_7th15 = showEU_7th15_in and gate15
+showUS_2nd15 = showUS_2nd15_in and gate15
+showUS_7th15 = showUS_7th15_in and gate15
+showMidday = showMidday_in and gate15
+showAUS_1015 = showAUS_1015_in and gate15
+showHK_230 = showHK_230_in and gate15
+showGold_0145 = showGold_0145_in and gate15
+showGold_1415 = showGold_1415_in and gate15
+showFX_0815 = showFX_0815_in and gate15
+showBrunchLunch = showBrunchLunch_in and gate10
+showJPN_050 = showJPN_050_in and gate10
+showPreMarket10 = showPreMarket10_in   // AUSNAHME: Open Range immer sichtbar
+showRuleOf4 = showRuleOf4_in and gate10
+show5MinEU = show5MinEU_in and gate5
+show5MinUS = show5MinUS_in and gate5
+show8Ball = show8Ball_in and gate5
+showPressConf5Min = showPressConf5Min_in and gate5
+showPreMarket30 = showPreMarket30_in   // AUSNAHME: Low-Fade immer sichtbar
 isForexSymbol = (str.contains(tickerLower, "eur") or str.contains(tickerLower, "gbp") or str.contains(tickerLower, "jpy") or str.contains(tickerLower, "aud") or str.contains(tickerLower, "nzd") or str.contains(tickerLower, "cad") or str.contains(tickerLower, "chf")) and not isCommoditySymbol
 
 currentAvgVol = ta.sma(volume, volPeriod)
@@ -156,6 +244,11 @@ isBreakoutConfirmed(vol, avgVol) =>
 [time15, high15, low15, open15, close15, vol15] = request.security(syminfo.tickerid, '15', [time, high, low, open, close, volume])
 avgVol15 = ta.sma(vol15, volPeriod)
 
+// AUS200 on the Sydney clock (see the AUS200 input group for the why)
+tzSydney       = 'Australia/Sydney'
+isAUS15_2nd        = hour(time15, tzSydney) == 10 and minute(time15, tzSydney) == 15
+isAUS15_2nd_closed = hour(time15, tzSydney) == 10 and minute(time15, tzSydney) == 30
+
 isEU15_2nd = hour(time15, tz) == 9  and minute(time15, tz) == 15
 isUS15_2nd = hour(time15, tz) == getUSHour(15) and minute(time15, tz) == 45
 isHK15_230 = hour(time15, tz) == getAsianHour(2)  and minute(time15, tz) == 30
@@ -163,6 +256,21 @@ isEU15_7th = hour(time15, tz) == 10 and minute(time15, tz) == 30
 isUS15_7th = hour(time15, tz) == getUSHour(17) and minute(time15, tz) == 0
 
 isEU15_2nd_closed = hour(time15, tz) == 9  and minute(time15, tz) == 30
+// Midday = lunch lull of the respective session (Berlin clock):
+//   EU 12:15 Berlin (= 06:15 NY, London lunch before the US ramp)
+//   US 18:45 Berlin + DST shift (= 12:45 NY, US lunch)
+isEUMid        = hour(time15, tz) == 12 and minute(time15, tz) == 15
+isEUMid_closed = hour(time15, tz) == 12 and minute(time15, tz) == 30
+isUSMid        = hour(time15, tz) == getUSHour(18) and minute(time15, tz) == 45
+isUSMid_closed = hour(time15, tz) == getUSHour(19) and minute(time15, tz) == 0
+bool triggerEUMidHigh = false
+bool triggerEUMidLow = false
+bool triggerUSMidHigh = false
+bool triggerUSMidLow = false
+bool triggerEUMidHighRetest = false
+bool triggerEUMidLowRetest = false
+bool triggerUSMidHighRetest = false
+bool triggerUSMidLowRetest = false
 isUS15_2nd_closed = hour(time15, tz) == getUSHour(16) and minute(time15, tz) == 0
 isHK15_230_closed = hour(time15, tz) == getAsianHour(2)  and minute(time15, tz) == 45
 isEU15_7th_closed = hour(time15, tz) == 10 and minute(time15, tz) == 45
@@ -174,6 +282,19 @@ var line euHighLine = na, var line euLowLine = na, var box euBox = na
 var bool euHighBroken = false, var bool euLowBroken = false
 var bool euHighClosedOutside = false, var bool euLowClosedOutside = false
 var bool euHighRetested = false, var bool euLowRetested = false, var bool euLevelsReady = false
+
+// --- Midday 12:45 local: separate EU/US state (both can be shown on one chart) ---
+var float euMidH = na, var float euMidL = na
+var line euMidHighLine = na, var line euMidLowLine = na, var box euMidBox = na
+var bool euMidHighBroken = false, var bool euMidLowBroken = false
+var bool euMidHighClosedOut = false, var bool euMidLowClosedOut = false
+var bool euMidHighRetested = false, var bool euMidLowRetested = false, var bool euMidReady = false
+
+var float usMidH = na, var float usMidL = na
+var line usMidHighLine = na, var line usMidLowLine = na, var box usMidBox = na
+var bool usMidHighBroken = false, var bool usMidLowBroken = false
+var bool usMidHighClosedOut = false, var bool usMidLowClosedOut = false
+var bool usMidHighRetested = false, var bool usMidLowRetested = false, var bool usMidReady = false
 
 // --- EU 15m 7. Candle ---
 var float euH15_7 = na, var float euL15_7 = na
@@ -195,6 +316,13 @@ var line usHighLine_7 = na, var line usLowLine_7 = na, var box usBox_7 = na
 var bool usHighBroken_7 = false, var bool usLowBroken_7 = false
 var bool usHighClosedOutside_7 = false, var bool usLowClosedOutside_7 = false
 var bool usHighRetested_7 = false, var bool usLowRetested_7 = false, var bool usLevelsReady_7 = false
+
+// --- AUS200 15m 10:15 Sydney (2nd candle after the cash open) ---
+var float ausH15 = na, var float ausL15 = na
+var line ausHighLine = na, var line ausLowLine = na, var box ausBox = na
+var bool ausHighBroken = false, var bool ausLowBroken = false
+var bool ausHighClosedOutside = false, var bool ausLowClosedOutside = false
+var bool ausHighRetested = false, var bool ausLowRetested = false, var bool ausLevelsReady = false
 
 // --- HK50 15m 02:30 ---
 var float hkH15 = na, var float hkL15 = na
@@ -231,6 +359,8 @@ var bool triggerUS2ndHigh = false, var bool triggerUS2ndLow = false
 var bool triggerUS2ndHighRetest = false, var bool triggerUS2ndLowRetest = false
 var bool triggerUS7thHigh = false, var bool triggerUS7thLow = false
 var bool triggerUS7thHighRetest = false, var bool triggerUS7thLowRetest = false
+var bool triggerAUS200High = false, var bool triggerAUS200Low = false
+var bool triggerAUS200HighRetest = false, var bool triggerAUS200LowRetest = false
 var bool triggerHK50High = false, var bool triggerHK50Low = false
 var bool triggerJPN225High = false, var bool triggerJPN225Low = false
 var bool triggerEU1stLow = false, var bool triggerEU4thHigh = false, var bool triggerEU4thLow = false
@@ -256,6 +386,7 @@ triggerEU2ndHigh := false, triggerEU2ndLow := false, triggerEU2ndHighRetest := f
 triggerEU7thHigh := false, triggerEU7thLow := false, triggerEU7thHighRetest := false, triggerEU7thLowRetest := false
 triggerUS2ndHigh := false, triggerUS2ndLow := false, triggerUS2ndHighRetest := false, triggerUS2ndLowRetest := false
 triggerUS7thHigh := false, triggerUS7thLow := false, triggerUS7thHighRetest := false, triggerUS7thLowRetest := false
+triggerAUS200High := false, triggerAUS200Low := false, triggerAUS200HighRetest := false, triggerAUS200LowRetest := false
 triggerHK50High := false, triggerHK50Low := false, triggerJPN225High := false, triggerJPN225Low := false
 triggerEU1stLow := false, triggerEU4thHigh := false, triggerEU4thLow := false
 triggerUS1stLow := false, triggerUS4thHigh := false, triggerUS4thLow := false
@@ -281,6 +412,88 @@ if isEU15_2nd_closed and showEU and showEU_2nd15
     euH15 := high15[1], euL15 := low15[1]
     euHighBroken := false, euLowBroken := false, euHighClosedOutside := false, euLowClosedOutside := false
     euHighRetested := false, euLowRetested := false, euLevelsReady := true
+
+// ===== Midday candle 12:45 local market time =====
+// Draw box + lines when the candle opens, freeze the levels when it closes.
+// Same trigger semantics as every other level here: intrabar break with
+// volume confirmation, one-shot per side, retest tracked afterwards.
+if isEUMid and showMidday and showEU_Midday and showEU
+    euMidReady := false
+    line.delete(euMidHighLine), line.delete(euMidLowLine), box.delete(euMidBox)
+    euMidBox := box.new(bar_index, high15, bar_index + 1, low15, border_color = middayColor, bgcolor = color.new(middayColor, 90), border_width = lineWidth, text = 'EU Midday 12:15 (15min)', text_color = middayColor, text_size = size.small)
+    euMidHighLine := line.new(bar_index, high15, bar_index + 1, high15, color = middayColor, width = lineWidth, extend = extend.right)
+    euMidLowLine  := line.new(bar_index, low15, bar_index + 1, low15, color = middayColor, width = lineWidth, extend = extend.right)
+if isEUMid_closed and showMidday and showEU_Midday and showEU
+    euMidH := high15[1], euMidL := low15[1]
+    euMidHighBroken := false, euMidLowBroken := false, euMidHighClosedOut := false, euMidLowClosedOut := false
+    euMidHighRetested := false, euMidLowRetested := false, euMidReady := true
+
+if isUSMid and showMidday and showUS_Midday and showUS
+    usMidReady := false
+    line.delete(usMidHighLine), line.delete(usMidLowLine), box.delete(usMidBox)
+    usMidBox := box.new(bar_index, high15, bar_index + 1, low15, border_color = middayColor, bgcolor = color.new(middayColor, 90), border_width = lineWidth, text = 'US Midday 12:45 NY (15min)', text_color = middayColor, text_size = size.small)
+    usMidHighLine := line.new(bar_index, high15, bar_index + 1, high15, color = middayColor, width = lineWidth, extend = extend.right)
+    usMidLowLine  := line.new(bar_index, low15, bar_index + 1, low15, color = middayColor, width = lineWidth, extend = extend.right)
+if isUSMid_closed and showMidday and showUS_Midday and showUS
+    usMidH := high15[1], usMidL := low15[1]
+    usMidHighBroken := false, usMidLowBroken := false, usMidHighClosedOut := false, usMidLowClosedOut := false
+    usMidHighRetested := false, usMidLowRetested := false, usMidReady := true
+
+if showMidday and showEU_Midday and showEU and euMidReady and not na(euMidH)
+    if not na(euMidHighLine) and high > line.get_y1(euMidHighLine) and not euMidHighBroken and isBreakoutConfirmed(volume, currentAvgVol)
+        euMidHighBroken := true, triggerEUMidHigh := true
+        if showVol15Min
+            [vt, vc, vs, rv] = getVolLabel(volume, currentAvgVol)
+            lbl(bar_index, high, vs + vt + ' (EU Midday)', color = vc, textcolor = color.white, style = label.style_label_down, size = size.small)
+    if euMidHighBroken and not euMidHighClosedOut and not na(euMidHighLine) and low > line.get_y1(euMidHighLine)
+        euMidHighClosedOut := true
+    if euMidHighBroken and euMidHighClosedOut and not euMidHighRetested and not na(euMidHighLine) and low <= line.get_y1(euMidHighLine)
+        euMidHighRetested := true
+        if showRetestAlerts
+            triggerEUMidHighRetest := true
+        if showRetestLabels
+            lbl(bar_index, low, 'Retest (EU Midday H)', color = middayColor, textcolor = color.white, style = label.style_label_up, size = size.small)
+    if not na(euMidLowLine) and low < line.get_y1(euMidLowLine) and not euMidLowBroken and isBreakoutConfirmed(volume, currentAvgVol)
+        euMidLowBroken := true, triggerEUMidLow := true
+        if showVol15Min
+            [vt, vc, vs, rv] = getVolLabel(volume, currentAvgVol)
+            lbl(bar_index, low, vs + vt + ' (EU Midday)', color = vc, textcolor = color.white, style = label.style_label_up, size = size.small)
+    if euMidLowBroken and not euMidLowClosedOut and not na(euMidLowLine) and high < line.get_y1(euMidLowLine)
+        euMidLowClosedOut := true
+    if euMidLowBroken and euMidLowClosedOut and not euMidLowRetested and not na(euMidLowLine) and high >= line.get_y1(euMidLowLine)
+        euMidLowRetested := true
+        if showRetestAlerts
+            triggerEUMidLowRetest := true
+        if showRetestLabels
+            lbl(bar_index, high, 'Retest (EU Midday L)', color = middayColor, textcolor = color.white, style = label.style_label_down, size = size.small)
+
+if showMidday and showUS_Midday and showUS and usMidReady and not na(usMidH)
+    if not na(usMidHighLine) and high > line.get_y1(usMidHighLine) and not usMidHighBroken and isBreakoutConfirmed(volume, currentAvgVol)
+        usMidHighBroken := true, triggerUSMidHigh := true
+        if showVol15Min
+            [vt, vc, vs, rv] = getVolLabel(volume, currentAvgVol)
+            lbl(bar_index, high, vs + vt + ' (US Midday)', color = vc, textcolor = color.white, style = label.style_label_down, size = size.small)
+    if usMidHighBroken and not usMidHighClosedOut and not na(usMidHighLine) and low > line.get_y1(usMidHighLine)
+        usMidHighClosedOut := true
+    if usMidHighBroken and usMidHighClosedOut and not usMidHighRetested and not na(usMidHighLine) and low <= line.get_y1(usMidHighLine)
+        usMidHighRetested := true
+        if showRetestAlerts
+            triggerUSMidHighRetest := true
+        if showRetestLabels
+            lbl(bar_index, low, 'Retest (US Midday H)', color = middayColor, textcolor = color.white, style = label.style_label_up, size = size.small)
+    if not na(usMidLowLine) and low < line.get_y1(usMidLowLine) and not usMidLowBroken and isBreakoutConfirmed(volume, currentAvgVol)
+        usMidLowBroken := true, triggerUSMidLow := true
+        if showVol15Min
+            [vt, vc, vs, rv] = getVolLabel(volume, currentAvgVol)
+            lbl(bar_index, low, vs + vt + ' (US Midday)', color = vc, textcolor = color.white, style = label.style_label_up, size = size.small)
+    if usMidLowBroken and not usMidLowClosedOut and not na(usMidLowLine) and high < line.get_y1(usMidLowLine)
+        usMidLowClosedOut := true
+    if usMidLowBroken and usMidLowClosedOut and not usMidLowRetested and not na(usMidLowLine) and high >= line.get_y1(usMidLowLine)
+        usMidLowRetested := true
+        if showRetestAlerts
+            triggerUSMidLowRetest := true
+        if showRetestLabels
+            lbl(bar_index, high, 'Retest (US Midday L)', color = middayColor, textcolor = color.white, style = label.style_label_down, size = size.small)
 
 if showEU and showEU_2nd15 and euLevelsReady and not na(euH15) and showVol15Min
     if not na(euHighLine) and high > line.get_y1(euHighLine) and not euHighBroken and isBreakoutConfirmed(volume, currentAvgVol)
@@ -424,6 +637,48 @@ if showUS and showUS_7th15 and usLevelsReady_7 and not na(usH15_7) and showVol15
             triggerUS7thLowRetest := true
         if showRetestLabels
             lbl(bar_index, high, 'Retest (US 7th L)', color = retestLabelColorUS, textcolor = color.white, style = label.style_label_down, size = size.small)
+
+// ===== AUS200 15-Min: 2nd candle after the cash open (10:15 Sydney) =====
+// Same trigger semantics as the EU/US 2nd candle: intrabar break with volume
+// confirmation, one-shot per side, retest tracked afterwards. This is the
+// reference candle KasseNightSession trades on AUS200.
+if isAUS15_2nd and showAUS and showAUS_1015 and isAUS200Symbol
+    ausLevelsReady := false
+    line.delete(ausHighLine), line.delete(ausLowLine), box.delete(ausBox)
+    ausBox := box.new(bar_index, high15, bar_index + 1, low15, border_color = ausColor, bgcolor = color.new(ausColor, 90), border_width = lineWidth, text = 'AUS200 2nd 10:15 Sydney (15min)', text_color = ausColor, text_size = size.small)
+    ausHighLine := line.new(bar_index, high15, bar_index + 1, high15, color = ausColor, width = lineWidth, extend = extend.right)
+    ausLowLine  := line.new(bar_index, low15, bar_index + 1, low15, color = ausColor, width = lineWidth, extend = extend.right)
+
+if isAUS15_2nd_closed and showAUS and showAUS_1015 and isAUS200Symbol
+    ausH15 := high15[1], ausL15 := low15[1]
+    ausHighBroken := false, ausLowBroken := false, ausHighClosedOutside := false, ausLowClosedOutside := false
+    ausHighRetested := false, ausLowRetested := false, ausLevelsReady := true
+
+if showAUS and showAUS_1015 and isAUS200Symbol and ausLevelsReady and not na(ausH15) and showVol15Min
+    if not na(ausHighLine) and high > line.get_y1(ausHighLine) and not ausHighBroken and isBreakoutConfirmed(volume, currentAvgVol)
+        ausHighBroken := true, triggerAUS200High := true
+        [volText, volColor, volSymbol, relVol] = getVolLabel(volume, currentAvgVol)
+        lbl(bar_index, high, volSymbol + volText + ' (AUS200 2nd)', color = volColor, textcolor = color.white, style = label.style_label_down, size = size.small)
+    if ausHighBroken and not ausHighClosedOutside and not na(ausHighLine) and low > line.get_y1(ausHighLine)
+        ausHighClosedOutside := true
+    if ausHighBroken and ausHighClosedOutside and not ausHighRetested and not na(ausHighLine) and low <= line.get_y1(ausHighLine)
+        ausHighRetested := true
+        if showRetestAlerts
+            triggerAUS200HighRetest := true
+        if showRetestLabels
+            lbl(bar_index, low, 'Retest (AUS200 2nd H)', color = ausColor, textcolor = color.white, style = label.style_label_up, size = size.small)
+    if not na(ausLowLine) and low < line.get_y1(ausLowLine) and not ausLowBroken and isBreakoutConfirmed(volume, currentAvgVol)
+        ausLowBroken := true, triggerAUS200Low := true
+        [volText, volColor, volSymbol, relVol] = getVolLabel(volume, currentAvgVol)
+        lbl(bar_index, low, volSymbol + volText + ' (AUS200 2nd)', color = volColor, textcolor = color.white, style = label.style_label_up, size = size.small)
+    if ausLowBroken and not ausLowClosedOutside and not na(ausLowLine) and high < line.get_y1(ausLowLine)
+        ausLowClosedOutside := true
+    if ausLowBroken and ausLowClosedOutside and not ausLowRetested and not na(ausLowLine) and high >= line.get_y1(ausLowLine)
+        ausLowRetested := true
+        if showRetestAlerts
+            triggerAUS200LowRetest := true
+        if showRetestLabels
+            lbl(bar_index, high, 'Retest (AUS200 2nd L)', color = ausColor, textcolor = color.white, style = label.style_label_down, size = size.small)
 
 // ===== HK50 15-Min: 02:30 Candle =====
 if isHK15_230 and showHK50 and showHK_230 and isHK50Symbol
@@ -571,7 +826,8 @@ if showForexSession and showFX_0815 and fxLevelsReady_0815 and not na(fxH15_0815
         if showRetestLabels
             lbl(bar_index, high, 'Retest (FX 08:15 L)', color = forexSessionColor, textcolor = color.white, style = label.style_label_down, size = size.small)
 
-// markers (box visualization does the highlighting — plotshapes reduced to HK50/JPN225 to save the output limit)
+// markers (box visualization does the highlighting — plotshapes reduced to AUS200/HK50/JPN225 to save the output limit)
+plotshape(isAUS15_2nd and showAUS and showAUS_1015 and timeframe.period == '15' and isAUS200Symbol, 'AUS200 2nd', shape.diamond, location.belowbar, ausColor, size = size.small)
 plotshape(isHK15_230 and showHK50 and showHK_230 and timeframe.period == '15' and isHK50Symbol, 'HK50 02:30', shape.diamond, location.belowbar, hkColor, size = size.small)
 
 // === JPN225 10-MIN ===
@@ -662,6 +918,75 @@ if showUS and showPreMarket10 and not na(us10PreHigh) and not isUS10PreMarket
         us10PreHighBroken := true, triggerUS10PreHigh := true
     if low < us10PreLow and not us10PreLowBroken and isBreakoutConfirmed(volume, currentAvgVol)
         us10PreLowBroken := true, triggerUS10PreLow := true
+
+// === BRUNCH / LUNCH (10-min reference, pre-midday) ===
+// Same semantics as the midday candle: capture the reference candle, draw box
+// and levels, flag the first break of each side. Uses time10, so this block
+// must stay below the 10-min request.security above.
+var float euBruH = na, var float euBruL = na
+var line euBruHiLn = na, var line euBruLoLn = na, var box euBruBox = na
+var bool euBruHiBrk = false, var bool euBruLoBrk = false
+var float euLunH = na, var float euLunL = na
+var line euLunHiLn = na, var line euLunLoLn = na, var box euLunBox = na
+var bool euLunHiBrk = false, var bool euLunLoBrk = false
+var float usBruH = na, var float usBruL = na
+var line usBruHiLn = na, var line usBruLoLn = na, var box usBruBox = na
+var bool usBruHiBrk = false, var bool usBruLoBrk = false
+var float usLunH = na, var float usLunL = na
+var line usLunHiLn = na, var line usLunLoLn = na, var box usLunBox = na
+var bool usLunHiBrk = false, var bool usLunLoBrk = false
+
+iseuBru = hour(time10, tz) == 11 and minute(time10, tz) == 10
+if iseuBru and showBrunchLunch and showEU_BruLun and showEU
+    euBruH := high10, euBruL := low10, euBruHiBrk := false, euBruLoBrk := false
+    line.delete(euBruHiLn), line.delete(euBruLoLn), box.delete(euBruBox)
+    euBruBox  := box.new(bar_index, high10, bar_index + 1, low10, border_color = brunchColor, bgcolor = color.new(brunchColor, 90), border_width = lineWidth, text = 'EU Brunch 11:10 (10min)', text_color = brunchColor, text_size = size.small)
+    euBruHiLn := line.new(bar_index, high10, bar_index + 1, high10, color = brunchColor, width = lineWidth, extend = extend.right)
+    euBruLoLn := line.new(bar_index, low10, bar_index + 1, low10, color = brunchColor, width = lineWidth, extend = extend.right)
+if showBrunchLunch and showEU_BruLun and showEU and not na(euBruH) and not iseuBru
+    if high > euBruH and not euBruHiBrk and isBreakoutConfirmed(volume, currentAvgVol)
+        euBruHiBrk := true
+    if low < euBruL and not euBruLoBrk and isBreakoutConfirmed(volume, currentAvgVol)
+        euBruLoBrk := true
+
+iseuLun = hour(time10, tz) == 11 and minute(time10, tz) == 30
+if iseuLun and showBrunchLunch and showEU_BruLun and showEU
+    euLunH := high10, euLunL := low10, euLunHiBrk := false, euLunLoBrk := false
+    line.delete(euLunHiLn), line.delete(euLunLoLn), box.delete(euLunBox)
+    euLunBox  := box.new(bar_index, high10, bar_index + 1, low10, border_color = lunchColor, bgcolor = color.new(lunchColor, 90), border_width = lineWidth, text = 'EU Lunch 11:30 (10min)', text_color = lunchColor, text_size = size.small)
+    euLunHiLn := line.new(bar_index, high10, bar_index + 1, high10, color = lunchColor, width = lineWidth, extend = extend.right)
+    euLunLoLn := line.new(bar_index, low10, bar_index + 1, low10, color = lunchColor, width = lineWidth, extend = extend.right)
+if showBrunchLunch and showEU_BruLun and showEU and not na(euLunH) and not iseuLun
+    if high > euLunH and not euLunHiBrk and isBreakoutConfirmed(volume, currentAvgVol)
+        euLunHiBrk := true
+    if low < euLunL and not euLunLoBrk and isBreakoutConfirmed(volume, currentAvgVol)
+        euLunLoBrk := true
+
+isusBru = hour(time10, tz) == getUSHour(18) and minute(time10, tz) == 10
+if isusBru and showBrunchLunch and showUS_BruLun and showUS
+    usBruH := high10, usBruL := low10, usBruHiBrk := false, usBruLoBrk := false
+    line.delete(usBruHiLn), line.delete(usBruLoLn), box.delete(usBruBox)
+    usBruBox  := box.new(bar_index, high10, bar_index + 1, low10, border_color = brunchColor, bgcolor = color.new(brunchColor, 90), border_width = lineWidth, text = 'US Brunch 12:10 NY (10min)', text_color = brunchColor, text_size = size.small)
+    usBruHiLn := line.new(bar_index, high10, bar_index + 1, high10, color = brunchColor, width = lineWidth, extend = extend.right)
+    usBruLoLn := line.new(bar_index, low10, bar_index + 1, low10, color = brunchColor, width = lineWidth, extend = extend.right)
+if showBrunchLunch and showUS_BruLun and showUS and not na(usBruH) and not isusBru
+    if high > usBruH and not usBruHiBrk and isBreakoutConfirmed(volume, currentAvgVol)
+        usBruHiBrk := true
+    if low < usBruL and not usBruLoBrk and isBreakoutConfirmed(volume, currentAvgVol)
+        usBruLoBrk := true
+
+isusLun = hour(time10, tz) == getUSHour(18) and minute(time10, tz) == 30
+if isusLun and showBrunchLunch and showUS_BruLun and showUS
+    usLunH := high10, usLunL := low10, usLunHiBrk := false, usLunLoBrk := false
+    line.delete(usLunHiLn), line.delete(usLunLoLn), box.delete(usLunBox)
+    usLunBox  := box.new(bar_index, high10, bar_index + 1, low10, border_color = lunchColor, bgcolor = color.new(lunchColor, 90), border_width = lineWidth, text = 'US Lunch 12:30 NY (10min)', text_color = lunchColor, text_size = size.small)
+    usLunHiLn := line.new(bar_index, high10, bar_index + 1, high10, color = lunchColor, width = lineWidth, extend = extend.right)
+    usLunLoLn := line.new(bar_index, low10, bar_index + 1, low10, color = lunchColor, width = lineWidth, extend = extend.right)
+if showBrunchLunch and showUS_BruLun and showUS and not na(usLunH) and not isusLun
+    if high > usLunH and not usLunHiBrk and isBreakoutConfirmed(volume, currentAvgVol)
+        usLunHiBrk := true
+    if low < usLunL and not usLunLoBrk and isBreakoutConfirmed(volume, currentAvgVol)
+        usLunLoBrk := true
 
 // === 5-MINUTEN CANDLES ===
 [time5, high5, low5, open5, close5, vol5] = request.security(syminfo.tickerid, '5', [time, high, low, open, close, volume])
@@ -963,8 +1288,8 @@ if enableSpecialEvent and showPressConf5Min and pressConfReady and not na(pressC
         lbl(bar_index, low, '▼ SHORT (Press Conf)', color = eventColorShort, textcolor = color.white, style = label.style_label_up, size = size.normal)
 
 // === ALERT CONDITIONS ===
-anyBreakout = triggerEU2ndHigh or triggerEU2ndLow or triggerEU7thHigh or triggerEU7thLow or triggerUS2ndHigh or triggerUS2ndLow or triggerUS7thHigh or triggerUS7thLow or triggerHK50High or triggerHK50Low or triggerJPN225High or triggerJPN225Low or triggerEU1stLow or triggerEU4thHigh or triggerEU4thLow or triggerUS1stLow or triggerUS4thHigh or triggerUS4thLow or triggerEU30PreLow or triggerUS30PreLow or triggerEU10PreHigh or triggerEU10PreLow or triggerUS10PreHigh or triggerUS10PreLow or triggerRuleOf4Long or triggerRuleOf4Short or triggerPressConfLong or triggerPressConfShort or triggerGold0145High or triggerGold0145Low or triggerGold1415High or triggerGold1415Low or triggerFX0815High or triggerFX0815Low or trigger8BallEUHigh or trigger8BallEULow or triggerTeenEUHigh or triggerTeenEULow or trigger8BallUSHigh or trigger8BallUSLow or triggerTeenUSHigh or triggerTeenUSLow
-anyRetest = triggerEU2ndHighRetest or triggerEU2ndLowRetest or triggerEU7thHighRetest or triggerEU7thLowRetest or triggerUS2ndHighRetest or triggerUS2ndLowRetest or triggerUS7thHighRetest or triggerUS7thLowRetest or triggerGold0145HighRetest or triggerGold0145LowRetest or triggerGold1415HighRetest or triggerGold1415LowRetest or triggerFX0815HighRetest or triggerFX0815LowRetest
+anyBreakout = triggerEU2ndHigh or triggerEU2ndLow or triggerEU7thHigh or triggerEU7thLow or triggerUS2ndHigh or triggerUS2ndLow or triggerUS7thHigh or triggerUS7thLow or triggerAUS200High or triggerAUS200Low or triggerHK50High or triggerHK50Low or triggerJPN225High or triggerJPN225Low or triggerEU1stLow or triggerEU4thHigh or triggerEU4thLow or triggerUS1stLow or triggerUS4thHigh or triggerUS4thLow or triggerEU30PreLow or triggerUS30PreLow or triggerEU10PreHigh or triggerEU10PreLow or triggerUS10PreHigh or triggerUS10PreLow or triggerRuleOf4Long or triggerRuleOf4Short or triggerPressConfLong or triggerPressConfShort or triggerGold0145High or triggerGold0145Low or triggerGold1415High or triggerGold1415Low or triggerFX0815High or triggerFX0815Low or trigger8BallEUHigh or trigger8BallEULow or triggerTeenEUHigh or triggerTeenEULow or trigger8BallUSHigh or trigger8BallUSLow or triggerTeenUSHigh or triggerTeenUSLow
+anyRetest = triggerEU2ndHighRetest or triggerEU2ndLowRetest or triggerEU7thHighRetest or triggerEU7thLowRetest or triggerUS2ndHighRetest or triggerUS2ndLowRetest or triggerUS7thHighRetest or triggerUS7thLowRetest or triggerAUS200HighRetest or triggerAUS200LowRetest or triggerGold0145HighRetest or triggerGold0145LowRetest or triggerGold1415HighRetest or triggerGold1415LowRetest or triggerFX0815HighRetest or triggerFX0815LowRetest
 anyEUBreakout = triggerEU2ndHigh or triggerEU2ndLow or triggerEU7thHigh or triggerEU7thLow or triggerEU1stLow or triggerEU4thHigh or triggerEU4thLow or triggerEU30PreLow or triggerEU10PreHigh or triggerEU10PreLow
 anyUSBreakout = triggerUS2ndHigh or triggerUS2ndLow or triggerUS7thHigh or triggerUS7thLow or triggerUS1stLow or triggerUS4thHigh or triggerUS4thLow or triggerUS30PreLow or triggerUS10PreHigh or triggerUS10PreLow
 anyGoldBreakout = triggerGold0145High or triggerGold0145Low or triggerGold1415High or triggerGold1415Low
@@ -1001,6 +1326,10 @@ if triggerUS4thHigh
     alert(syminfo.ticker + ' - US 4th 5min HIGH broken @ ' + str.tostring(close), alert.freq_once_per_bar)
 if triggerUS4thLow
     alert(syminfo.ticker + ' - US 4th 5min LOW broken @ ' + str.tostring(close), alert.freq_once_per_bar)
+if triggerAUS200High
+    alert(syminfo.ticker + ' - AUS200 2nd candle HIGH broken @ ' + str.tostring(close), alert.freq_once_per_bar)
+if triggerAUS200Low
+    alert(syminfo.ticker + ' - AUS200 2nd candle LOW broken @ ' + str.tostring(close), alert.freq_once_per_bar)
 if triggerHK50High or triggerHK50Low
     alert(syminfo.ticker + ' - HK50 Level broken @ ' + str.tostring(close), alert.freq_once_per_bar)
 if triggerJPN225High or triggerJPN225Low
@@ -1070,6 +1399,10 @@ if showRetestAlerts and triggerUS7thHighRetest
     alert(syminfo.ticker + ' - US 7th HIGH Retest @ ' + str.tostring(close), alert.freq_once_per_bar)
 if showRetestAlerts and triggerUS7thLowRetest
     alert(syminfo.ticker + ' - US 7th LOW Retest @ ' + str.tostring(close), alert.freq_once_per_bar)
+if showRetestAlerts and triggerAUS200HighRetest
+    alert(syminfo.ticker + ' - AUS200 2nd HIGH Retest @ ' + str.tostring(close), alert.freq_once_per_bar)
+if showRetestAlerts and triggerAUS200LowRetest
+    alert(syminfo.ticker + ' - AUS200 2nd LOW Retest @ ' + str.tostring(close), alert.freq_once_per_bar)
 if showRetestAlerts and triggerGold0145HighRetest
     alert(syminfo.ticker + ' - Gold 01:45 HIGH Retest @ ' + str.tostring(close), alert.freq_once_per_bar)
 if showRetestAlerts and triggerGold0145LowRetest
@@ -1103,6 +1436,9 @@ alertcondition(triggerEU1stLow, title='EU 1st 5m LOW (bearish)', message='{{tick
 alertcondition(triggerUS4thHigh, title='US 4th 5m HIGH', message='{{ticker}} - US 4th 5m HIGH @ {{close}}')
 alertcondition(triggerUS4thLow, title='US 4th 5m LOW', message='{{ticker}} - US 4th 5m LOW @ {{close}}')
 alertcondition(triggerUS1stLow, title='US 1st 5m LOW (bearish)', message='{{ticker}} - US 1st 5m LOW @ {{close}}')
+alertcondition(triggerAUS200High, title='AUS200 2nd HIGH', message='{{ticker}} - AUS200 2nd 15m HIGH @ {{close}}')
+alertcondition(triggerAUS200Low,  title='AUS200 2nd LOW',  message='{{ticker}} - AUS200 2nd 15m LOW @ {{close}}')
+alertcondition(triggerAUS200High or triggerAUS200Low, title='AUS200 (all)', message='{{ticker}} - AUS200 Level @ {{close}}')
 alertcondition(triggerHK50High or triggerHK50Low, title='HK50', message='{{ticker}} - HK50 Level @ {{close}}')
 alertcondition(triggerJPN225High or triggerJPN225Low, title='JPN225', message='{{ticker}} - JPN225 Level @ {{close}}')
 alertcondition(triggerEU30PreLow, title='EU 30m Pre LOW', message='{{ticker}} - EU 30m Pre LOW @ {{close}}')
@@ -1120,3 +1456,11 @@ alertcondition(anyForexBreakout, title='Forex Sessions', message='{{ticker}} - F
 alertcondition(any8BallBreakout, title='8 Ball signal (all)', message='{{ticker}} - 8 Ball Break @ {{close}}')
 alertcondition(anyTeenBreakout,  title='Teenager signal (all)', message='{{ticker}} - Teenager Break @ {{close}}')
 alertcondition(any8BallBreakout or anyTeenBreakout, title='8 Ball + Teenager (all)', message='{{ticker}} - Hougaard Setup @ {{close}}')
+
+// --- Midday 12:45 local ---
+anyMiddayBreakout = triggerEUMidHigh or triggerEUMidLow or triggerUSMidHigh or triggerUSMidLow
+alertcondition(triggerEUMidHigh, title='EU Midday 12:15 high break', message='{{ticker}} - EU Midday High Break @ {{close}}')
+alertcondition(triggerEUMidLow,  title='EU Midday 12:15 low break',  message='{{ticker}} - EU Midday Low Break @ {{close}}')
+alertcondition(triggerUSMidHigh, title='US Midday 18:45 high break', message='{{ticker}} - US Midday High Break @ {{close}}')
+alertcondition(triggerUSMidLow,  title='US Midday 18:45 low break',  message='{{ticker}} - US Midday Low Break @ {{close}}')
+alertcondition(anyMiddayBreakout, title='Midday candle (all)', message='{{ticker}} - Midday Level Break @ {{close}}')
